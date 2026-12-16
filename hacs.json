@@ -1,0 +1,6 @@
+{
+  "name": "AEMET Card",
+  "content_in_root": true,
+  "render_readme": true,
+  "filename": "aemet-card.js"
+}
