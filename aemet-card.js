@@ -1,5 +1,5 @@
 /**
- * AEMET Card — v0.1.0
+ * AEMET Card — v0.1.1
  *
  * Tarjeta de Lovelace para Home Assistant que consulta la previsión
  * horaria por municipio de AEMET OpenData y muestra los datos en crudo.
@@ -24,7 +24,7 @@
  * Repo: https://github.com/Tarrerator/ha-aemet
  */
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const API_BASE = "https://opendata.aemet.es/opendata/api";
 const ALTA_URL = "https://opendata.aemet.es/centrodedescargas/altaUsuario";
 
@@ -196,7 +196,11 @@ class AemetCard extends HTMLElement {
 
   _eff() {
     const ls = lsGet(LS_CFG) || {};
-    return { ...DEFAULTS, ...ls, ...(this._config || {}) };
+    const eff = { ...DEFAULTS, ...ls, ...(this._config || {}) };
+    // Un pegado con saltos de línea o espacios internos corrompe la clave;
+    // los JWT de AEMET nunca contienen espacios en blanco.
+    eff.token = String(eff.token || "").replace(/\s+/g, "");
+    return eff;
   }
 
   _saveCfg(patch) {
@@ -243,6 +247,13 @@ class AemetCard extends HTMLElement {
         }
         .flip.flipped .flip-inner { transform: rotateY(180deg); }
         .face { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+        /* Fondo opaco: durante el giro no se ve la cara opuesta a través.
+           Blanco con tema claro; con oscuro mantiene el color de tarjeta
+           para que el texto siga siendo legible. */
+        .face.front, .face.back {
+          background: var(--ha-card-background, #fff);
+          border-radius: 12px;
+        }
         .face.back {
           position: absolute; inset: 0;
           transform: rotateY(180deg);
@@ -436,7 +447,7 @@ class AemetCard extends HTMLElement {
   _saveForm() {
     const $ = (id) => this.shadowRoot.getElementById(id);
     const horas = Number($("fHoras").value) || 24;
-    const token = $("fToken").value.trim();
+    const token = $("fToken").value.replace(/\s+/g, "");
     const patch = { horas, token };
     if (this._selectedMun) patch.municipio = this._selectedMun;
     this._saveCfg(patch);
@@ -640,7 +651,10 @@ class AemetCard extends HTMLElement {
         `${encodeURIComponent(eff.municipio)}?api_key=***}`;
       const res = await fetch(url);
       if (res.status === 401 || res.status === 403) {
-        throw Object.assign(new Error("Clave API no válida"), { kind: "auth" });
+        throw Object.assign(
+          new Error(`Clave API rechazada por AEMET (HTTP ${res.status})`),
+          { kind: "auth" }
+        );
       }
       if (res.status === 429) {
         const wait = Number(res.headers.get("Retry-After")) || 60;
@@ -672,7 +686,7 @@ class AemetCard extends HTMLElement {
       this._setFoot(payload, `Actualizado: ${fmtTime(payload.fetchedAt)}${expTxt}`);
     } catch (err) {
       if (err && err.kind === "auth") {
-        this._setStatus("Clave API no válida. Pulsa ⚙ y revísala.", true);
+        this._setStatus(err.message + ". Pulsa ⚙ y revísala.", true);
         if (!this._flipped) this._openForm();
       } else if (err && err.kind === "rate") {
         this._setStatus(err.message, true);

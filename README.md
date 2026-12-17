@@ -1,5 +1,7 @@
 # AEMET Card
 
+![Versión](https://img.shields.io/github/v/release/Tarrerator/ha-aemet)
+
 Tarjeta de Lovelace para Home Assistant que consulta la **previsión horaria
 por municipio** de [AEMET OpenData](https://opendata.aemet.es/centrodedescargas/inicio)
 y muestra los datos en crudo debajo de la imagen.
