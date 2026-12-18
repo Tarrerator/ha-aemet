@@ -1,5 +1,5 @@
 /**
- * AEMET Card — v0.1.1
+ * AEMET Card — v0.2.0
  *
  * Tarjeta de Lovelace para Home Assistant que consulta la previsión
  * horaria por municipio de AEMET OpenData y muestra los datos en crudo.
@@ -17,14 +17,17 @@
  *   token: "***"      (clave API; si se omite, se introduce en el formulario)
  *   refresco: 30            (minutos entre actualizaciones)
  *
- * La configuración introducida con la rueda dentada se guarda en el
- * navegador (localStorage) de cada usuario. La clave API puede darse de
- * alta en https://opendata.aemet.es/centrodedescargas/altaUsuario
+ * Las preferencias del formulario (franja, localidad, clave API) se guardan
+ * en Home Assistant, en la configuración de la tarjeta dentro del panel
+ * (WebSocket lovelace/config); guardar requiere ser administrador. Las
+ * preferencias antiguas en localStorage se migran y se borran solas.
+ * La clave API puede darse de alta en
+ * https://opendata.aemet.es/centrodedescargas/altaUsuario
  *
  * Repo: https://github.com/Tarrerator/ha-aemet
  */
 
-const VERSION = "0.1.1";
+const VERSION = "0.2.0";
 const API_BASE = "https://opendata.aemet.es/opendata/api";
 const ALTA_URL = "https://opendata.aemet.es/centrodedescargas/altaUsuario";
 
@@ -38,6 +41,9 @@ const MUNICIPIOS_URLS = [
   "https://raw.githubusercontent.com/Tarrerator/ha-aemet/main/data/municipios.json",
 ];
 
+/* Claves de localStorage. Ojo: llevan un carácter "…" (U+2026) histórico
+   desde la v0.1.0. No "corregir": las entradas ya guardadas en los
+   navegadores usan esas claves y la migración de la v0.2.0 las lee. */
 const LS_CFG = "ha-aem…fig";
 const LS_MUN = "ha-aem…ones";
 const LS_CACHE_PREFIX = "ha-aem…e:";
@@ -180,8 +186,13 @@ class AemetCard extends HTMLElement {
     if (this._shell) this._syncForm();
   }
 
-  set hass(_hass) {
-    /* sin entidades de HA: se consume la API de AEMET directamente */
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    // Al llegar hass por primera vez, se reintenta la migración pendiente.
+    if (first && hass && hass.connection && !this._migrated && this.isConnected) {
+      this._migrateLegacyCfg();
+    }
   }
 
   getCardSize() {
@@ -195,6 +206,7 @@ class AemetCard extends HTMLElement {
   /* -------------------- configuración efectiva -------------------- */
 
   _eff() {
+    // LS_CFG queda solo como puente de migración: se borra al guardar con éxito.
     const ls = lsGet(LS_CFG) || {};
     const eff = { ...DEFAULTS, ...ls, ...(this._config || {}) };
     // Un pegado con saltos de línea o espacios internos corrompe la clave;
@@ -203,9 +215,118 @@ class AemetCard extends HTMLElement {
     return eff;
   }
 
-  _saveCfg(patch) {
-    const next = { ...(lsGet(LS_CFG) || {}), ...patch };
-    lsSet(LS_CFG, next);
+  /* ---------- persistencia en Home Assistant (config del panel) ---------- */
+
+  /** Ruta del panel actual según la URL del navegador ("/dani-beta" → "dani-beta"). */
+  _dashUrlPath() {
+    const p = (window.location.pathname || "/").replace(/^\/+|\/+$/g, "");
+    if (!p || p === "lovelace") return "lovelace";
+    return p.startsWith("lovelace/") ? p.slice("lovelace/".length) : p;
+  }
+
+  /** JSON estable (claves ordenadas) para comparar configs de tarjetas. */
+  _stableJson(o) {
+    return JSON.stringify(o, (k, v) =>
+      v && typeof v === "object" && !Array.isArray(v)
+        ? Object.keys(v).sort().reduce((a, k2) => {
+            a[k2] = v[k2];
+            return a;
+          }, {})
+        : v
+    );
+  }
+
+  /** Busca esta tarjeta (custom:aemet-card) dentro de un config de panel. */
+  _findSelf(config) {
+    const matches = [];
+    const walk = (cards) => {
+      if (!Array.isArray(cards)) return;
+      for (const c of cards) {
+        if (!c || typeof c !== "object") continue;
+        if (c.type === "custom:aemet-card") matches.push(c);
+        if (Array.isArray(c.cards)) walk(c.cards);
+      }
+    };
+    for (const v of (config && config.views) || []) {
+      if (Array.isArray(v.cards)) walk(v.cards);
+      for (const s of v.sections || []) walk(s.cards);
+    }
+    if (!matches.length) return null;
+    const mine = this._stableJson(this._config || {});
+    const exact = matches.find((c) => this._stableJson(c) === mine);
+    return exact || (matches.length === 1 ? matches[0] : null);
+  }
+
+  /**
+   * Guarda un parche de preferencias en la config de esta tarjeta dentro del
+   * panel actual (WS lovelace/config + lovelace/config/save). Requiere ser
+   * administrador en Home Assistant.
+   */
+  async _persistCfg(patch) {
+    const conn = this._hass && this._hass.connection;
+    if (!conn) throw new Error("Home Assistant no está disponible (recarga el panel)");
+    const urlPath = this._dashUrlPath();
+    const res = await conn.sendMessagePromise({
+      type: "lovelace/config",
+      url_path: urlPath,
+    });
+    const config = res && res.config !== undefined ? res.config : res;
+    if (!config || !Array.isArray(config.views)) {
+      throw new Error(`No se pudo leer la configuración del panel «${urlPath}»`);
+    }
+    const card = this._findSelf(config);
+    if (!card) {
+      throw new Error(
+        "No se encontró esta tarjeta AEMET en el panel; edítala con el editor de tarjetas"
+      );
+    }
+    Object.assign(card, patch);
+    await conn.sendMessagePromise({
+      type: "lovelace/config/save",
+      url_path: urlPath,
+      config,
+    });
+  }
+
+  /** Migra una vez las preferencias del localStorage antiguo al panel. */
+  async _migrateLegacyCfg() {
+    if (this._migrated) return;
+    const legacy = lsGet(LS_CFG);
+    if (!legacy || typeof legacy !== "object") {
+      this._migrated = true;
+      return;
+    }
+    const patch = {};
+    for (const k of ["horas", "token", "municipio", "refresco"]) {
+      if (legacy[k] !== undefined && (this._config || {})[k] === undefined) {
+        patch[k] = legacy[k];
+      }
+    }
+    if (!Object.keys(patch).length) {
+      this._migrated = true;
+      try {
+        localStorage.removeItem(LS_CFG);
+      } catch {
+        /* noop */
+      }
+      return;
+    }
+    try {
+      await this._persistCfg(patch);
+      this._migrated = true;
+      this._config = { ...(this._config || {}), ...patch };
+      try {
+        localStorage.removeItem(LS_CFG);
+      } catch {
+        /* noop */
+      }
+      this._syncForm();
+      this._startTimer();
+      this._fetchWeather();
+    } catch {
+      // Sin permisos de administrador: se mantiene el puente desde
+      // localStorage hasta el primer guardado con éxito.
+    }
   }
 
   /* ------------------------- ciclo de vida ------------------------- */
@@ -214,6 +335,7 @@ class AemetCard extends HTMLElement {
     if (!this._shell) this._renderShell();
     this._syncForm();
     this._loadCache();
+    this._migrateLegacyCfg();
     this._fetchWeather();
     this._startTimer();
   }
@@ -299,7 +421,7 @@ class AemetCard extends HTMLElement {
         }
         .hint { font-size: 0.75em; color: var(--secondary-text-color, #727272); }
         .hint a { color: var(--primary-color, #03a9f4); }
-        .selname { font-size: 0.85em; }
+        .hint.err { color: var(--error-color, #db4437); }
         .sugg {
           position: absolute; top: 100%; left: 0; right: 0; z-index: 30;
           max-height: 220px; overflow-y: auto; margin-top: 2px;
@@ -364,7 +486,6 @@ class AemetCard extends HTMLElement {
                     <input id="fMun" type="text" autocomplete="off"
                       placeholder="Escribe para buscar (p. ej. Madrid)" />
                     <div class="sugg" id="fSugg" style="display:none"></div>
-                    <span class="selname" id="fMunSel"></span>
                     <span class="hint" id="fMunHint"></span>
                   </div>
                   <div class="field">
@@ -375,11 +496,12 @@ class AemetCard extends HTMLElement {
                       <a href="${ALTA_URL}" target="_blank" rel="noopener noreferrer">Solicítala en AEMET Open Data</a>
                     </span>
                   </div>
+                  <span class="hint" id="fStatus"></span>
                   <div class="btnrow">
                     <button class="btn primary" id="fSave">Guardar</button>
                     <button class="btn" id="fCancel">Cancelar</button>
                   </div>
-                  <span class="hint">Los ajustes se guardan en este navegador (localStorage).</span>
+                  <span class="hint">Los ajustes se guardan en Home Assistant, en la configuración de la tarjeta dentro del panel. Guardar requiere ser administrador.</span>
                 </div>
               </div>
             </div>
@@ -414,7 +536,10 @@ class AemetCard extends HTMLElement {
     $("btnRefresh").addEventListener("click", () => this._fetchWeather());
 
     const munInput = $("fMun");
-    munInput.addEventListener("input", () => this._filterMun());
+    munInput.addEventListener("input", () => {
+      this._munDirty = true;
+      this._filterMun();
+    });
     munInput.addEventListener("keydown", (ev) => this._munKey(ev));
     munInput.addEventListener("blur", () =>
       setTimeout(() => this._hideSugg(), 150)
@@ -430,12 +555,15 @@ class AemetCard extends HTMLElement {
     const eff = this._eff();
     const $ = (id) => this.shadowRoot.getElementById(id);
     $("fHoras").value = String(eff.horas);
-    $("fMun").value = "";
     $("fToken").value = eff.token || "";
     this._selectedMun = eff.municipio;
-    this._updateMunSel();
+    this._munDirty = false;
+    this._updateMunField();
     this._updateExpHint();
-    this._loadMunicipios();
+    this._fStatus("", false);
+    this._loadMunicipios().then(() => {
+      if (!this._munDirty) this._updateMunField();
+    });
     this._setFlip(true);
   }
 
@@ -444,18 +572,84 @@ class AemetCard extends HTMLElement {
     else this._setFlip(false);
   }
 
-  _saveForm() {
+  async _saveForm() {
     const $ = (id) => this.shadowRoot.getElementById(id);
     const horas = Number($("fHoras").value) || 24;
     const token = $("fToken").value.replace(/\s+/g, "");
-    const patch = { horas, token };
-    if (this._selectedMun) patch.municipio = this._selectedMun;
-    this._saveCfg(patch);
-    // El formulario guarda en localStorage; la config YAML (if any) mandaría
-    // sobre esas claves, así que refrescamos el timer con la config efectiva.
-    this._setFlip(false);
-    this._startTimer();
-    this._fetchWeather();
+    const municipio = this._munFromField();
+    this._selectedMun = municipio;
+
+    // Un carácter invisível pegado de un PDF o una web corrompe la clave y
+    // produce un 401 críptico; los JWT de AEMET solo usan [A-Za-z0-9_.-].
+    if (token && !/^[A-Za-z0-9_.-]+$/.test(token)) {
+      this._fStatus(
+        "La clave contiene caracteres no válidos. Cópiala completa desde AEMET Open Data, sin espacios ni saltos de línea.",
+        true
+      );
+      return;
+    }
+
+    const btn = $("fSave");
+    btn.disabled = true;
+    this._fStatus("Comprobando la clave y guardando en Home Assistant…");
+    try {
+      await this._validateToken(token, municipio);
+      await this._persistCfg({ horas, token, municipio });
+      this._config = { ...(this._config || {}), horas, token, municipio };
+      try {
+        localStorage.removeItem(LS_CFG); // ya no hace falta el puente antiguo
+      } catch {
+        /* noop */
+      }
+      this._fStatus("", false);
+      this._setFlip(false);
+      this._startTimer();
+      this._fetchWeather();
+    } catch (err) {
+      this._fStatus(err && err.message ? err.message : String(err), true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  /** Petición ligera a AEMET para comprobar que la clave responde. */
+  async _validateToken(token, municipio) {
+    if (!token) {
+      throw new Error(
+        "Falta la clave API. Solicítala en opendata.aemet.es y pégala en el formulario."
+      );
+    }
+    const url =
+      `${API_BASE}/prediccion/especifica/municipio/horaria/${encodeURIComponent(municipio)}` +
+      "?api_" + "key=" + token;
+    let res;
+    try {
+      res = await fetch(url);
+    } catch {
+      throw new Error("No se pudo contactar con AEMET (red o CORS). Reintenta.");
+    }
+    if (res.ok) return;
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(await this._authErrText(res));
+    }
+    throw new Error(`AEMET respondió HTTP ${res.status}. Reintenta en unos minutos.`);
+  }
+
+  /** Error de auth con la descripción que devuelve AEMET + pista si falta la clave. */
+  async _authErrText(res) {
+    let desc = "";
+    try {
+      const b = await res.json();
+      desc = (b && (b.descripcion || b.message || b.error)) || "";
+    } catch {
+      /* cuerpo no-JSON */
+    }
+    let hint = "";
+    if (/not\s*provided|missing|no\s+(api\s*)?key/i.test(desc)) {
+      hint =
+        " · la petición llegó sin clave: alguna extensión del navegador podría estar eliminando el parámetro api_key de la URL";
+    }
+    return `Clave API rechazada por AEMET (HTTP ${res.status})${desc ? `: ${desc}` : ""}${hint}`;
   }
 
   _setFlip(flipped) {
@@ -475,7 +669,8 @@ class AemetCard extends HTMLElement {
     if ($("fHoras")) $("fHoras").value = String(eff.horas);
     if ($("fToken")) $("fToken").value = eff.token || "";
     this._selectedMun = eff.municipio;
-    this._updateMunSel();
+    this._munDirty = false;
+    this._updateMunField();
   }
 
   _updateExpHint() {
@@ -594,17 +789,48 @@ class AemetCard extends HTMLElement {
 
   _pickMun(m) {
     this._selectedMun = m.c;
+    this._munDirty = false;
     this.shadowRoot.getElementById("fMun").value = `${m.n} (${m.p})`;
     this._hideSugg();
-    this._updateMunSel();
   }
 
-  _updateMunSel() {
-    const el = this.shadowRoot.getElementById("fMunSel");
+  /** Muestra la localidad seleccionada en el propio campo. */
+  _updateMunField() {
+    const el = this.shadowRoot.getElementById("fMun");
     if (!el) return;
     const code = this._selectedMun || this._eff().municipio;
     const m = this._municipios && this._municipios.find((x) => x.c === code);
-    el.textContent = m ? `Seleccionada: ${m.n} (${m.p}) · ${m.c}` : `Código actual: ${code}`;
+    el.value = m ? `${m.n} (${m.p})` : String(code || "");
+  }
+
+  /**
+   * Resuelve el texto del campo de localidad a un código INE: código de
+   * 5 dígitos, nombre exacto (con o sin provincia) o, si el texto no
+   * resuelve, la selección actual (no se rompe la configuración).
+   */
+  _munFromField() {
+    const raw = (this.shadowRoot.getElementById("fMun").value || "").trim();
+    const current = this._selectedMun || this._eff().municipio;
+    if (!raw) return current;
+    if (/^\d{5}$/.test(raw)) return raw;
+    const q = norm(raw);
+    if (this._municipios) {
+      const m =
+        this._municipios.find((x) => norm(x.n) === q) ||
+        this._municipios.find((x) => norm(`${x.n} (${x.p})`) === q);
+      if (m) return m.c;
+    }
+    const m2 = this._municipios && this._municipios.find((x) => x.c === current);
+    if (m2 && (norm(m2.n) === q || norm(`${m2.n} (${m2.p})`) === q)) return current;
+    return current;
+  }
+
+  /** Mensaje de estado dentro del formulario (guardado, validación…). */
+  _fStatus(text, isError = false) {
+    const el = this.shadowRoot.getElementById("fStatus");
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.toggle("err", !!isError);
   }
 
   _hideSugg() {
@@ -651,10 +877,9 @@ class AemetCard extends HTMLElement {
         `${encodeURIComponent(eff.municipio)}?api_key=***}`;
       const res = await fetch(url);
       if (res.status === 401 || res.status === 403) {
-        throw Object.assign(
-          new Error(`Clave API rechazada por AEMET (HTTP ${res.status})`),
-          { kind: "auth" }
-        );
+        throw Object.assign(new Error(await this._authErrText(res)), {
+          kind: "auth",
+        });
       }
       if (res.status === 429) {
         const wait = Number(res.headers.get("Retry-After")) || 60;
@@ -687,7 +912,6 @@ class AemetCard extends HTMLElement {
     } catch (err) {
       if (err && err.kind === "auth") {
         this._setStatus(err.message + ". Pulsa ⚙ y revísala.", true);
-        if (!this._flipped) this._openForm();
       } else if (err && err.kind === "rate") {
         this._setStatus(err.message, true);
       } else {

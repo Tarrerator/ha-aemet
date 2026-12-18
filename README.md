@@ -37,7 +37,8 @@ type: custom:aemet-card
 ```
 
 4. Pulsa la rueda dentada (⚙) de la tarjeta, introduce tu clave API y elige
-   localidad y franja. **Guardar**.
+   localidad y franja. **Guardar** comprueba la clave contra AEMET y la deja
+   guardada en la configuración del panel (hace falta ser administrador).
 
 ## Configuración de la tarjeta (opcional)
 
@@ -48,16 +49,22 @@ type: custom:aemet-card
 | `token` | clave API de AEMET OpenData | (vacío) |
 | `refresco` | minutos entre actualizaciones | `30` |
 
-Prioridad: claves presentes en la YAML de la tarjeta > valores guardados con
-el formulario > valores por defecto. Los valores del formulario se guardan en
-el **localStorage del navegador** de cada usuario (la clave API no se comparte
-entre navegadores ni usuarios).
+El formulario **escribe en la configuración de la tarjeta dentro del panel**
+(WebSocket `lovelace/config` de Home Assistant), así que las preferencias
+sobreviven a recargas y se comparten entre navegadores. Guardar requiere ser
+**administrador**; sin ese permiso se mantienen los valores anteriores y, si
+venían de una versión antigua, se usa el puente temporal del navegador
+(localStorage), que se borra solo al primer guardado con éxito.
 
 ## Notas técnicas
 
 - Codificación de los ficheros de datos de AEMET: **ISO-8859-15** (no UTF-8).
 - CORS: los endpoints de OpenData responden con `Access-Control-Allow-Origin: *`,
   por lo que la tarjeta consulta la API directamente desde el navegador.
+- La clave API queda en la configuración del panel: cualquier administrador
+  puede verla abriendo el editor YAML del panel. Es el mismo alcance que tiene
+  una entidad `input_text`; para un almacenamiento estrictamente privado haría
+  falta una integración que guarde la clave en el servidor.
 - Listado de municipios: `data/municipios.json`, generado a partir de la
   «Relación de municipios y códigos» del INE (2026), con código INE de 5
   dígitos = `idmunicipio` de AEMET.
