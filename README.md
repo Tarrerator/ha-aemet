@@ -24,6 +24,8 @@ Pensada como integración para el **Marketplace** de Home Assistant (antes HACS)
   - **Clave API (token)**: con aviso de caducidad (la clave es un JWT con
     claim `exp`) y enlace para solicitarla en
     [AEMET Open Data](https://opendata.aemet.es/centrodedescargas/altaUsuario).
+    La tarjeta comprueba que la clave esté completa antes de usarla: una copia
+    acortada (p. ej. con «…») da un error claro en vez de un 401 críptico.
 
 ## Instalación
 

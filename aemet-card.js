@@ -1,5 +1,5 @@
 /**
- * AEMET Card — v0.2.0
+ * AEMET Card — v0.2.1
  *
  * Tarjeta de Lovelace para Home Assistant que consulta la previsión
  * horaria por municipio de AEMET OpenData y muestra los datos en crudo.
@@ -27,7 +27,7 @@
  * Repo: https://github.com/Tarrerator/ha-aemet
  */
 
-const VERSION = "0.2.0";
+const VERSION = "0.2.1";
 const API_BASE = "https://opendata.aemet.es/opendata/api";
 const ALTA_URL = "https://opendata.aemet.es/centrodedescargas/altaUsuario";
 
@@ -217,11 +217,16 @@ class AemetCard extends HTMLElement {
 
   /* ---------- persistencia en Home Assistant (config del panel) ---------- */
 
-  /** Ruta del panel actual según la URL del navegador ("/dani-beta" → "dani-beta"). */
+  /**
+   * Ruta del panel actual según la URL del navegador. La URL del frontend es
+   * /<panel>[/<vista>]; el panel es solo el primer segmento ("/dani-beta/clima"
+   * → "dani-beta").
+   */
   _dashUrlPath() {
-    const p = (window.location.pathname || "/").replace(/^\/+|\/+$/g, "");
-    if (!p || p === "lovelace") return "lovelace";
-    return p.startsWith("lovelace/") ? p.slice("lovelace/".length) : p;
+    const segs = (window.location.pathname || "/").split("/").filter(Boolean);
+    if (!segs.length) return "lovelace";
+    if (segs[0] === "lovelace") return segs[1] || "lovelace";
+    return segs[0];
   }
 
   /** JSON estable (claves ordenadas) para comparar configs de tarjetas. */
@@ -579,8 +584,14 @@ class AemetCard extends HTMLElement {
     const municipio = this._munFromField();
     this._selectedMun = municipio;
 
-    // Un carácter invisível pegado de un PDF o una web corrompe la clave y
-    // produce un 401 críptico; los JWT de AEMET solo usan [A-Za-z0-9_.-].
+    // Una clave truncada o con caracteres raros produce un 401 críptico de
+    // AEMET ("JWT strings must contain exactly 2 period characters"); se
+    // detecta aquí, antes de gastar la petición.
+    const problem = this._tokenProblem(token);
+    if (problem) {
+      this._fStatus(problem, true);
+      return;
+    }
     if (token && !/^[A-Za-z0-9_.-]+$/.test(token)) {
       this._fStatus(
         "La clave contiene caracteres no válidos. Cópiala completa desde AEMET Open Data, sin espacios ni saltos de línea.",
@@ -677,8 +688,14 @@ class AemetCard extends HTMLElement {
     const $ = (id) => this.shadowRoot.getElementById(id);
     const el = $("fExp");
     const token = $("fToken").value.trim();
-    const exp = keyExpireAt(token);
     el.classList.remove("ok", "warn");
+    if (this._tokenProblem(token)) {
+      const dots = (token.match(/\./g) || []).length;
+      el.textContent = `Clave con formato incompleto (${token.length} caracteres, ${dots} punto${dots === 1 ? "" : "s"})`;
+      el.classList.add("warn");
+      return;
+    }
+    const exp = keyExpireAt(token);
     if (!exp) {
       el.textContent = "";
       return;
@@ -833,6 +850,26 @@ class AemetCard extends HTMLElement {
     el.classList.toggle("err", !!isError);
   }
 
+  /**
+   * "" si la clave tiene la forma de un JWT de AEMET (3 bloques base64url
+   * unidos por 2 puntos), o si no parece un JWT (formato desconocido: que
+   * decida AEMET). Si parece un JWT truncado o dañado, devuelve el motivo
+   * con datos concretos para poder diagnosticarlo.
+   */
+  _tokenProblem(token) {
+    if (!token) return "";
+    if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return "";
+    const looksJwt = token.startsWith("eyJ") || token.includes(".");
+    if (!looksJwt) return "";
+    const dots = (token.match(/\./g) || []).length;
+    return (
+      `La clave API parece incompleta o dañada: ${token.length} caracteres y ${dots} ` +
+      `punto${dots === 1 ? "" : "s"} (una clave de AEMET son 3 bloques de texto unidos por 2 puntos). ` +
+      `Cópiala COMPLETA desde tu perfil en opendata.aemet.es; si la copiaste de un chat o un ` +
+      `documento, puede aparecer acortada con «…».`
+    );
+  }
+
   _hideSugg() {
     const box = this.shadowRoot.getElementById("fSugg");
     if (box) {
@@ -867,6 +904,11 @@ class AemetCard extends HTMLElement {
     const eff = this._eff();
     if (!eff.token) {
       this._setStatus("Falta la clave API de AEMET. Pulsa ⚙ para configurarla.", true);
+      return;
+    }
+    const problem = this._tokenProblem(eff.token);
+    if (problem) {
+      this._setStatus(problem + " Pulsa ⚙ y pégala completa.", true);
       return;
     }
     if (Date.now() < this._backoffUntil) return;

@@ -1,4 +1,4 @@
-// Smoke test de la lógica pura de AemetCard v0.2.0 (sin navegador).
+// Smoke test de la lógica pura de AemetCard v0.2.1 (sin navegador).
 const fs = require("fs");
 
 globalThis.customElements = { define() {}, get: () => undefined };
@@ -51,6 +51,8 @@ const check = (name, cond, extra = "") => {
 
 // _dashUrlPath
 check("urlpath /dani-beta/ -> dani-beta", el._dashUrlPath() === "dani-beta", el._dashUrlPath());
+window.location.pathname = "/dani-beta/clima";
+check("urlpath /dani-beta/clima -> dani-beta", el._dashUrlPath() === "dani-beta", el._dashUrlPath());
 window.location.pathname = "/";
 check("urlpath / -> lovelace", el._dashUrlPath() === "lovelace", el._dashUrlPath());
 window.location.pathname = "/lovelace/otas-cosas";
@@ -102,6 +104,15 @@ check("findSelf null si no hay", el._findSelf(configSoloOtra) === null);
 const configDos = { views: [{ cards: [cfgA, { type: "custom:aemet-card", municipio: "99999" }] }] };
 el._config = { type: "custom:aemet-card", municipio: "99999" };
 check("findSelf exact match entre varias", el._findSelf(configDos).municipio === "99999");
+
+// _tokenProblem
+const JWT_OK = "eyJhbGciOiJIUzI1NiJ9." + "a".repeat(40) + "." + "b".repeat(43);
+check("token JWT completo -> sin problema", el._tokenProblem(JWT_OK) === "", el._tokenProblem(JWT_OK));
+const trunc = "eyJhbG…GE7_A";
+check("token truncado -> problema con datos", el._tokenProblem(trunc).includes("12 caracteres") && el._tokenProblem(trunc).includes("0 puntos"), el._tokenProblem(trunc));
+check("token opaque -> sin problema (lo decide AEMET)", el._tokenProblem("miclave123") === "");
+check("token vacio -> sin problema", el._tokenProblem("") === "");
+check("jwt con 1 punto -> problema", el._tokenProblem("eyJhbGciOiJIUzI1NiJ9.abc").includes("1 punto"), el._tokenProblem("eyJhbGciOiJIUzI1NiJ9.abc"));
 
 // migración legacy: lsSet ya no se usa; lsGet sí (puente)
 store[LS_CFG] = JSON.stringify({ horas: 48, token: "abc", municipio: "07040" });
