@@ -1,5 +1,5 @@
 /**
- * AEMET Card — v0.2.1
+ * AEMET Card — v0.2.2
  *
  * Tarjeta de Lovelace para Home Assistant que consulta la previsión
  * horaria por municipio de AEMET OpenData y muestra los datos en crudo.
@@ -27,7 +27,7 @@
  * Repo: https://github.com/Tarrerator/ha-aemet
  */
 
-const VERSION = "0.2.1";
+const VERSION = "0.2.2";
 const API_BASE = "https://opendata.aemet.es/opendata/api";
 const ALTA_URL = "https://opendata.aemet.es/centrodedescargas/altaUsuario";
 
@@ -506,7 +506,7 @@ class AemetCard extends HTMLElement {
                     <button class="btn primary" id="fSave">Guardar</button>
                     <button class="btn" id="fCancel">Cancelar</button>
                   </div>
-                  <span class="hint">Los ajustes se guardan en Home Assistant, en la configuración de la tarjeta dentro del panel. Guardar requiere ser administrador.</span>
+                  <span class="hint">AEMET Card v${VERSION} · Los ajustes se guardan en Home Assistant, en la configuración de la tarjeta dentro del panel. Guardar requiere ser administrador.</span>
                 </div>
               </div>
             </div>
