@@ -1,5 +1,5 @@
 /**
- * AEMET Card — v0.2.2
+ * AEMET Card — v0.2.3
  *
  * Tarjeta de Lovelace para Home Assistant que consulta la previsión
  * horaria por municipio de AEMET OpenData y muestra los datos en crudo.
@@ -27,7 +27,7 @@
  * Repo: https://github.com/Tarrerator/ha-aemet
  */
 
-const VERSION = "0.2.2";
+const VERSION = "0.2.3";
 const API_BASE = "https://opendata.aemet.es/opendata/api";
 const ALTA_URL = "https://opendata.aemet.es/centrodedescargas/altaUsuario";
 
@@ -418,6 +418,11 @@ class AemetCard extends HTMLElement {
         .field { display: flex; flex-direction: column; gap: 4px; position: relative; }
         .field label { font-size: 0.85em; font-weight: 600;
           color: var(--secondary-text-color, #727272); }
+        .field label a {
+          font-weight: 400; margin-left: 6px;
+          color: var(--primary-color, #03a9f4); text-decoration: none;
+        }
+        .field label a:hover { text-decoration: underline; }
         .field input, .field select {
           font: inherit; padding: 8px 10px; border-radius: 8px;
           border: 1px solid var(--divider-color, rgba(0,0,0,0.25));
@@ -484,7 +489,6 @@ class AemetCard extends HTMLElement {
                       <option value="24">Próximas 24 horas</option>
                       <option value="48">Próximas 48 horas</option>
                     </select>
-                    <span class="hint">AEMET OpenData publica la previsión horaria para ~48 horas.</span>
                   </div>
                   <div class="field">
                     <label for="fMun">Localidad</label>
@@ -494,12 +498,9 @@ class AemetCard extends HTMLElement {
                     <span class="hint" id="fMunHint"></span>
                   </div>
                   <div class="field">
-                    <label for="fToken">Clave API (token)</label>
+                    <label for="fToken">Clave API (token) <a href="${ALTA_URL}" target="_blank" rel="noopener noreferrer">Solicita la clave aquí</a></label>
                     <input id="fToken" type="password" autocomplete="off" spellcheck="false" />
                     <span class="hint exp" id="fExp"></span>
-                    <span class="hint">¿No tienes clave?
-                      <a href="${ALTA_URL}" target="_blank" rel="noopener noreferrer">Solicítala en AEMET Open Data</a>
-                    </span>
                   </div>
                   <span class="hint" id="fStatus"></span>
                   <div class="btnrow">
