@@ -110,7 +110,8 @@ const JWT_OK = "eyJhbGciOiJIUzI1NiJ9." + "a".repeat(40) + "." + "b".repeat(43);
 check("token JWT completo -> sin problema", el._tokenProblem(JWT_OK) === "", el._tokenProblem(JWT_OK));
 const trunc = "eyJhbG…GE7_A";
 check("token truncado -> problema con datos", el._tokenProblem(trunc).includes("12 caracteres") && el._tokenProblem(trunc).includes("0 puntos"), el._tokenProblem(trunc));
-check("token opaque -> sin problema (lo decide AEMET)", el._tokenProblem("miclave123") === "");
+check("token opaco -> problema (se exige formato JWT)", el._tokenProblem("miclave123").includes("no tiene el formato"), el._tokenProblem("miclave123"));
+check("token enmascarado -> problema con 0 puntos", el._tokenProblem("***").includes("0 puntos"), el._tokenProblem("***"));
 check("token vacio -> sin problema", el._tokenProblem("") === "");
 check("jwt con 1 punto -> problema", el._tokenProblem("eyJhbGciOiJIUzI1NiJ9.abc").includes("1 punto"), el._tokenProblem("eyJhbGciOiJIUzI1NiJ9.abc"));
 

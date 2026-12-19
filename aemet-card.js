@@ -1,5 +1,5 @@
 /**
- * AEMET Card — v0.2.3
+ * AEMET Card — v0.2.4
  *
  * Tarjeta de Lovelace para Home Assistant que consulta la previsión
  * horaria por municipio de AEMET OpenData y muestra los datos en crudo.
@@ -27,7 +27,7 @@
  * Repo: https://github.com/Tarrerator/ha-aemet
  */
 
-const VERSION = "0.2.3";
+const VERSION = "0.2.4";
 const API_BASE = "https://opendata.aemet.es/opendata/api";
 const ALTA_URL = "https://opendata.aemet.es/centrodedescargas/altaUsuario";
 
@@ -692,7 +692,9 @@ class AemetCard extends HTMLElement {
     el.classList.remove("ok", "warn");
     if (this._tokenProblem(token)) {
       const dots = (token.match(/\./g) || []).length;
-      el.textContent = `Clave con formato incompleto (${token.length} caracteres, ${dots} punto${dots === 1 ? "" : "s"})`;
+      el.textContent =
+        `Clave con formato no válido (${token.length} caracteres, ${dots} ` +
+        `punto${dots === 1 ? "" : "s"}; un token de AEMET lleva 2)`;
       el.classList.add("warn");
       return;
     }
@@ -852,22 +854,20 @@ class AemetCard extends HTMLElement {
   }
 
   /**
-   * "" si la clave tiene la forma de un JWT de AEMET (3 bloques base64url
-   * unidos por 2 puntos), o si no parece un JWT (formato desconocido: que
-   * decida AEMET). Si parece un JWT truncado o dañado, devuelve el motivo
-   * con datos concretos para poder diagnosticarlo.
+   * "" solo si la clave tiene la forma exacta de un JWT de AEMET (3 bloques
+   * base64url unidos por 2 puntos). AEMET rechaza cualquier otra cadena con
+   * un 401 críptico («JWT strings must contain exactly 2 period characters»),
+   * así que se detecta aquí, antes de guardar y antes de llamar a la API.
    */
   _tokenProblem(token) {
     if (!token) return "";
     if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) return "";
-    const looksJwt = token.startsWith("eyJ") || token.includes(".");
-    if (!looksJwt) return "";
     const dots = (token.match(/\./g) || []).length;
     return (
-      `La clave API parece incompleta o dañada: ${token.length} caracteres y ${dots} ` +
-      `punto${dots === 1 ? "" : "s"} (una clave de AEMET son 3 bloques de texto unidos por 2 puntos). ` +
-      `Cópiala COMPLETA desde tu perfil en opendata.aemet.es; si la copiaste de un chat o un ` +
-      `documento, puede aparecer acortada con «…».`
+      `La clave API no tiene el formato de un token de AEMET: ${token.length} ` +
+      `caracteres y ${dots} punto${dots === 1 ? "" : "s"} (deben ser 3 bloques unidos por 2 puntos). ` +
+      `Cópiala COMPLETA desde tu perfil en opendata.aemet.es; si la copiaste de un chat, una ` +
+      `captura o un documento, puede venir enmascarada (p. ej. «***») o acortada con «…».`
     );
   }
 
